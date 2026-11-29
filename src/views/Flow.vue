@@ -203,13 +203,23 @@ async function removeReceipt(id: string) {
   await db.execute("DELETE FROM receipts WHERE id = ?", [id]);
   receipts.value = await db.select("SELECT * FROM receipts WHERE activity_id = ? ORDER BY rowid", [activityId]);
 }
-// 验收单显示名：jpg → 纸质验收单N；docx/xlsx → 电子验收单（统一前缀，扩展名保留区分）
+// 验收单显示名：电子（docx/xlsx）按 1、2…编号并保留扩展名；纸质同样按序号编号
+function acceptanceExt(path: string): string {
+  return (String(path).split(".").pop() || "jpg").toLowerCase();
+}
+function isElectronicAcceptance(path: string): boolean {
+  const ext = acceptanceExt(path);
+  return ext === "docx" || ext === "xlsx";
+}
 function acceptanceLabel(r: any) {
-  const p = String(r.file_path).toLowerCase();
-  if (p.endsWith(".docx")) return "电子验收单.docx";
-  if (p.endsWith(".xlsx")) return "电子验收单.xlsx";
-  const jpgs = receipts.value.filter((x) => x.type === "acceptance" && !String(x.file_path).toLowerCase().endsWith(".docx") && !String(x.file_path).toLowerCase().endsWith(".xlsx"));
-  return `纸质验收单${jpgs.indexOf(r) + 1}.jpg`;
+  const list = receipts.value.filter((x) => x.type === "acceptance");
+  const ext = acceptanceExt(r.file_path);
+  if (isElectronicAcceptance(r.file_path)) {
+    const elecs = list.filter((x) => isElectronicAcceptance(x.file_path));
+    return `电子验收单${elecs.indexOf(r) + 1}.${ext}`;
+  }
+  const papers = list.filter((x) => !isElectronicAcceptance(x.file_path));
+  return `纸质验收单${papers.indexOf(r) + 1}.${ext}`;
 }
 
 // Step6: 非公务卡
@@ -281,12 +291,17 @@ async function generatePackage() {
   }
   if (acceptanceFiles.length > 0) {
     const aDir = `${topDir}/验收单`;
-    let jpgIdx = 0;
+    let elecIdx = 0;
+    let paperIdx = 0;
     acceptanceFiles.forEach((r) => {
-      const ext = String(r.file_path).split('.').pop().toLowerCase();
-      if (ext === 'docx') tasks.push([r.file_path, `${aDir}/电子验收单.docx`]);
-      else if (ext === 'xlsx') tasks.push([r.file_path, `${aDir}/电子验收单.xlsx`]);
-      else { jpgIdx += 1; tasks.push([r.file_path, `${aDir}/纸质验收单${jpgIdx}.jpg`]); }
+      const ext = acceptanceExt(r.file_path);
+      if (isElectronicAcceptance(r.file_path)) {
+        elecIdx += 1;
+        tasks.push([r.file_path, `${aDir}/电子验收单${elecIdx}.${ext}`]);
+      } else {
+        paperIdx += 1;
+        tasks.push([r.file_path, `${aDir}/纸质验收单${paperIdx}.${ext}`]);
+      }
     });
   }
 
@@ -392,13 +407,13 @@ async function archiveActivity() {
     receipts.value.filter((r) => r.type === "receipt").forEach((r, i) => {
       tasks.push([r.file_path, `${dir}/领取表/领取表${i + 1}.${extOf(r.file_path)}`]);
     });
+    let elecAcceptance = 0;
     let paperAcceptance = 0;
     receipts.value.filter((r) => r.type === "acceptance").forEach((r) => {
       const ext = extOf(r.file_path);
-      const name =
-        ext === "docx" || ext === "xlsx"
-          ? `电子验收单.${ext}`
-          : `纸质验收单${++paperAcceptance}.${ext}`;
+      const name = isElectronicAcceptance(r.file_path)
+        ? `电子验收单${++elecAcceptance}.${ext}`
+        : `纸质验收单${++paperAcceptance}.${ext}`;
       tasks.push([r.file_path, `${dir}/验收单/${name}`]);
     });
 
