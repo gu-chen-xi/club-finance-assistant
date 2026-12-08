@@ -45,6 +45,15 @@ fn delete_files(paths: Vec<String>) -> Result<(), String> {
     Ok(())
 }
 
+/// 返回其中已经不是文件的路径。空路径视为缺失。目录不算文件。
+#[tauri::command]
+fn missing_files(paths: Vec<String>) -> Vec<String> {
+    paths
+        .into_iter()
+        .filter(|p| p.trim().is_empty() || !Path::new(p).is_file())
+        .collect()
+}
+
 /// 读取任意文件并转成 base64（不引入第三方 crate，供前端渲染本地图片 / 解包 docx）
 #[tauri::command]
 fn read_file_base64(path: String) -> Result<String, String> {
@@ -162,7 +171,8 @@ pub fn run() {
             delete_files,
             archive_root,
             create_unique_dir,
-            read_file_base64
+            read_file_base64,
+            missing_files
         ])
         .setup(|app| {
             let _ = app;

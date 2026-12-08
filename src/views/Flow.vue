@@ -6,6 +6,7 @@ import { getSettings } from "../api/settings";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { invoke } from "@tauri-apps/api/core";
 import { healthStore, healthErrors, type HealthItem } from "../api/health";
+import { checkExpenseAgainstInvoice, netSpentCent } from "../api/amountCheck";
 import {
   listInvoices, addInvoice, deleteInvoice, updateInvoice, type Invoice,
   listVouchers, addVoucher, deleteVoucher, type Voucher,
@@ -364,8 +365,8 @@ async function openArchiveFolder() {
 // Step10: 归档
 async function archiveActivity() {
   if (archiving.value) return;
-  // 实际支出按净支付口径：支出凭证合计 − 退款凭证合计
-  const actualCost = voucherTotal.value - refundTotal.value;
+  // 进总账的是净支出。体检红黄项不看这个数，见 amountCheck.ts。
+  const actualCost = netSpentCent(voucherTotal.value, refundTotal.value);
   const sanitize = (s: string) => String(s || "").replace(/[\\/:*?"<>|]/g, "_").trim();
   const extOf = (p: string) => (String(p).split(".").pop() || "jpg").toLowerCase();
 
@@ -540,6 +541,55 @@ async function saveCurrent() {
   alert("本步已保存");
 }
 
+// ===== 素材还在不在 =====
+// 数据库只存绝对路径。文件被移动或删除时，生成电子包会复制失败，这里先变成红项。
+function fileBaseName(path: string): string {
+  return path.split(/[\\/]/).pop() || path;
+}
+
+const materialRefs = computed(() => {
+  const list: { path: string; step: number; label: string }[] = [];
+  for (const f of planFiles.value) {
+    if (f.filePath) list.push({ path: f.filePath, step: 1, label: `策划书 ${fileBaseName(f.filePath)}` });
+  }
+  for (const inv of invoices.value) {
+    if (inv.filePath) list.push({ path: inv.filePath, step: 3, label: `发票 ${fileBaseName(inv.filePath)}` });
+  }
+  for (const v of vouchers.value) {
+    if (v.filePath) list.push({ path: v.filePath, step: 4, label: `${v.isRefund ? "退款凭证" : "消费凭证"} ${fileBaseName(v.filePath)}` });
+  }
+  for (const r of receipts.value) {
+    if (r.file_path) list.push({ path: r.file_path, step: 5, label: `${r.type === "acceptance" ? "验收单" : "领取表"} ${fileBaseName(r.file_path)}` });
+  }
+  for (const f of nonCardFiles.value) {
+    if (f) list.push({ path: f, step: 6, label: `非公务卡审批表 ${fileBaseName(f)}` });
+  }
+  return list;
+});
+
+const missingSet = ref<Set<string>>(new Set());
+let missingCheckId = 0;
+
+watch(
+  () => materialRefs.value.map((m) => m.path).join("\n"),
+  async (joined) => {
+    const id = ++missingCheckId;
+    const paths = joined ? [...new Set(joined.split("\n"))] : [];
+    if (paths.length === 0) {
+      missingSet.value = new Set();
+      return;
+    }
+    try {
+      const missing = await invoke<string[]>("missing_files", { paths });
+      if (id !== missingCheckId) return;
+      missingSet.value = new Set(missing);
+    } catch (e) {
+      console.warn("检查素材是否存在失败", e);
+    }
+  },
+  { immediate: true }
+);
+
 // ===== 体检面板 =====
 const healthItems = computed<HealthItem[]>(() => {
   const items: HealthItem[] = [];
@@ -572,31 +622,24 @@ const healthItems = computed<HealthItem[]>(() => {
   const expenseVouchers = vouchers.value.filter((v) => !v.isRefund);
   if (expenseVouchers.length === 0) items.push({ level: "error", text: "未上传消费凭证", step: 4 });
   else {
-    const invTotal = invoiceTotal.value;                    // 发票合计（分）
-    const netPaid = voucherTotal.value - refundTotal.value; // 净支付 = 支出凭证 − 退款凭证
-    const diff = invTotal - netPaid;                        // >0: 净支付不足；<0: 净支付超出
-    const diffAbs = Math.abs(diff);
+    const invTotal = invoiceTotal.value;
+    const expenseCent = voucherTotal.value;
+    const netPaid = netSpentCent(expenseCent, refundTotal.value);
+    const amount = checkExpenseAgainstInvoice(invTotal, expenseCent);
 
-    // 独立数量统计，用于报账包文件夹名
     items.push({
       level: "ok",
-      text: `🧾 ${expenseVouchers.length} 张凭证，支出 ¥${(voucherTotal.value/100).toFixed(2)}，退款 ¥${(refundTotal.value/100).toFixed(2)}，净支付 ¥${(netPaid/100).toFixed(2)}`,
+      text: `🧾 ${expenseVouchers.length} 张凭证，支出 ¥${(expenseCent/100).toFixed(2)}，退款 ¥${(refundTotal.value/100).toFixed(2)}，净支付 ¥${(netPaid/100).toFixed(2)}`,
     });
 
-    if (invTotal <= 0) {
-      // 发票金额还没填全，先不做金额比对
-    } else if (diffAbs <= 10) {
-      if (diff === 0) {
-        items.push({ level: "ok", text: "✅ 金额校验通过" });
-      } else {
-        items.push({ level: "ok-note", text: `✅ 金额校验通过（存在 ${diffAbs} 分微小差额，请注意核验支付平台满减或抹零）` });
-      }
-    } else if (diff > 10) {
-      // 净支付 < 发票，差 > 0.1 元 → 红项阻断
-      items.push({ level: "error", text: `净支付（¥${(netPaid/100).toFixed(2)}）低于发票总金额（¥${(invTotal/100).toFixed(2)}），差额超出0.1元容差范围`, step: 4 });
-    } else {
-      // 净支付 > 发票，差 > 0.1 元 → 黄项警告
-      items.push({ level: "warning", text: `净支付（¥${(netPaid/100).toFixed(2)}）高于发票总金额（¥${(invTotal/100).toFixed(2)}），差额超出0.1元容差范围，请核对是否有发票未录入`, step: 4 });
+    if (amount.level === "ok") {
+      items.push({ level: "ok", text: "✅ 金额校验通过" });
+    } else if (amount.level === "ok-note") {
+      items.push({ level: "ok-note", text: `✅ 金额校验通过（存在 ${amount.diffCent} 分微小差额，请注意核验支付平台满减或抹零）` });
+    } else if (amount.level === "error") {
+      items.push({ level: "error", text: `支出凭证（¥${(expenseCent/100).toFixed(2)}）低于发票总金额（¥${(invTotal/100).toFixed(2)}），差额超出0.1元容差范围`, step: 4 });
+    } else if (amount.level === "warning") {
+      items.push({ level: "warning", text: `支出凭证（¥${(expenseCent/100).toFixed(2)}）高于发票总金额（¥${(invTotal/100).toFixed(2)}），差额超出0.1元容差范围，请核对是否有发票未录入`, step: 4 });
     }
   }
 
@@ -618,6 +661,12 @@ const healthItems = computed<HealthItem[]>(() => {
     items.push({ level: "ok", text: "非公务卡：不适用，已跳过" });
   else
     items.push({ level: "ok", text: `非公务卡审批表 ${nonCardFiles.value.length} 份` });
+
+  for (const m of materialRefs.value) {
+    if (missingSet.value.has(m.path)) {
+      items.push({ level: "error", text: `找不到文件：${m.label}`, step: m.step });
+    }
+  }
 
   return items;
 });

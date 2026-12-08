@@ -9,6 +9,7 @@
     "prebuild": "node scripts/copy-ocr-assets.mjs",
     "build": "vite build",
     "preview": "vite preview",
+    "test": "node --experimental-strip-types --test src/api/amountCheck.test.ts",
     "tauri": "tauri"
   },
   "dependencies": {
