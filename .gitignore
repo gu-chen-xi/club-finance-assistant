@@ -35,3 +35,7 @@ data/
 
 # OCR 运行时资源（由 scripts/copy-ocr-assets.mjs 从 node_modules 复制）
 public/ocr/
+
+# 运行时归档材料（软件 Step10 归档时生成，属于用户数据，不入库）
+归档/
+模板/

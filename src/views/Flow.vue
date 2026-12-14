@@ -83,27 +83,29 @@ const subtotal = (row: any) => (row.quantity || 0) * (row.unit_price || 0);
 const totalAmount = computed(() => purchaseItems.value.reduce((s, r) => s + subtotal(r), 0));
 
 // 从策划书 docx 的「经费预算」表格识别预算行（结果仅进弹窗，确认后才改动清单）
-async function extractBudget() {
-  let path = planFiles.value.find((f) => /\.docx$/i.test(f.filePath))?.filePath;
-  if (!path) {
-    const selected = await openDialog({
-      multiple: false,
-      filters: [{ name: "策划书 docx", extensions: ["docx"] }],
-    });
-    if (!selected) return;
-    path = selected as string;
-  }
+const isDocx = (p: string) => /\.docx$/i.test(p);
+
+async function extractBudgetFrom(path: string) {
   try {
     const result = await parseBudgetFromDocx(path);
     budgetDialog.value = {
       rows: result.rows,
-      fileName: path.split(/[\\/]/).pop() || path,
+      fileName: fileBaseName(path),
       warnings: result.warnings,
       existingCount: purchaseItems.value.filter((r) => r.name).length,
     };
   } catch (e: any) {
-    alert(`预算识别失败：${e?.message || e}\n可手动填写采购清单。`);
+    alert(`「${fileBaseName(path)}」预算识别失败：${e?.message || e}\n可手动填写采购清单。`);
   }
+}
+// 兜底：Step1 没有可用的 docx 时，手动选一个本地 docx
+async function pickOtherDocx() {
+  const selected = await openDialog({
+    multiple: false,
+    filters: [{ name: "策划书 docx", extensions: ["docx"] }],
+  });
+  if (!selected) return;
+  await extractBudgetFrom(selected as string);
 }
 function applyBudget(mode: "replace" | "append", rows: BudgetRow[]) {
   const mapped = rows.map((r) => ({ name: r.name, quantity: r.quantity, unit_price: r.unitPrice }));
@@ -511,6 +513,15 @@ async function goTo(n: number) {
   step.value = n;
 }
 
+// 用系统默认程序打开已上传的策划书
+async function openPlanFile(path: string) {
+  try {
+    await invoke("open_file", { path });
+  } catch (e: any) {
+    alert(`打开失败：${e?.message || e}`);
+  }
+}
+
 async function pickPlanFiles() {
   const selected = await openDialog({
     multiple: true,
@@ -715,8 +726,11 @@ watch(healthItems, (items) => healthStore.set(items, activity.value?.name || "")
             </button>
             <ul v-if="planFiles.length > 0" class="mt-2 space-y-1">
               <li v-for="f in planFiles" :key="f.id" class="flex items-center justify-between bg-gray-50 px-3 py-2 rounded">
-                <span class="text-sm truncate">{{ f.filePath.split(/[\\/]/).pop() }}</span>
-                <button @click="removePlanFile(f.id)" class="text-red-500 text-sm">删除</button>
+                <span class="text-sm truncate">{{ fileBaseName(f.filePath) }}</span>
+                <div class="flex items-center gap-3 shrink-0">
+                  <button @click="openPlanFile(f.filePath)" class="text-blue-600 text-sm hover:underline">打开</button>
+                  <button @click="removePlanFile(f.id)" class="text-red-500 text-sm">删除</button>
+                </div>
               </li>
             </ul>
           </div>
@@ -741,13 +755,41 @@ watch(healthItems, (items) => healthStore.set(items, activity.value?.name || "")
             </tr>
           </tbody>
         </table>
-        <div class="flex items-center gap-3">
+        <div class="mt-3 flex items-center gap-3">
           <button @click="addRow" class="px-3 py-1 border rounded text-sm">+ 添加一行</button>
-          <button @click="extractBudget" class="px-3 py-1 border rounded text-sm text-blue-600 border-blue-300 hover:bg-blue-50">
-            📄 从策划书识别预算（docx）
-          </button>
-          <span class="text-xs text-gray-400">优先读取 Step 1 已上传的 docx；识别结果需人工核对</span>
         </div>
+
+        <!-- 预算识别：列出 Step1 的策划书，由人手动点选识别 -->
+        <div class="mt-4 border rounded p-3 bg-gray-50">
+          <div class="text-sm font-semibold mb-2">📄 从策划书识别预算（docx）</div>
+          <div v-if="planFiles.length === 0" class="text-xs text-gray-500">
+            Step 1 还没有上传策划书。可先回 Step 1 上传，或直接选择本地 docx 文件识别。
+          </div>
+          <ul v-else class="space-y-1">
+            <li
+              v-for="f in planFiles"
+              :key="f.id"
+              class="flex items-center justify-between bg-white border rounded px-3 py-2"
+            >
+              <span class="text-sm truncate">{{ fileBaseName(f.filePath) }}</span>
+              <div class="shrink-0 ml-3">
+                <span v-if="!isDocx(f.filePath)" class="text-xs text-gray-400">仅支持 docx</span>
+                <button
+                  v-else
+                  @click="extractBudgetFrom(f.filePath)"
+                  class="text-blue-600 text-xs border border-blue-300 rounded px-2 py-0.5 hover:bg-blue-50"
+                >识别</button>
+              </div>
+            </li>
+          </ul>
+          <button @click="pickOtherDocx" class="mt-2 text-xs text-blue-600 hover:underline">
+            ＋ 选择其他 docx 文件识别
+          </button>
+          <div class="text-xs text-gray-400 mt-1">
+            识别结果需人工核对；多份策划书可依次识别，每次选择「追加」或「覆盖」。
+          </div>
+        </div>
+
         <div class="mt-4 text-right font-bold">合计：¥{{ totalAmount.toFixed(2) }}</div>
       </div>
 
