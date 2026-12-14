@@ -831,13 +831,7 @@ watch(healthItems, (items) => healthStore.set(items, activity.value?.name || "")
           </tr></thead>
           <tbody>
             <tr v-for="inv in invoices" :key="inv.id">
-              <td class="border p-2 text-xs max-w-[200px]">
-                <button
-                  @click="openPreview(inv.filePath)"
-                  class="block max-w-full truncate text-left text-blue-600 hover:underline"
-                  :title="`点击在软件内查看：${inv.filePath}`"
-                >{{ inv.filePath.split(/[\\/]/).pop() }}</button>
-              </td>
+              <td class="border p-2 text-xs text-gray-500 max-w-[200px] truncate" :title="inv.filePath">{{ inv.filePath.split(/[\\/]/).pop() }}</td>
               <td class="border p-2"><input v-model="inv.itemName" @change="saveInvoice(inv)" class="w-full text-sm" placeholder="物品名" /></td>
               <td class="border p-2"><input :value="(inv.amountCent / 100).toFixed(2)" @change="inv.amountCent = Math.round(parseFloat(($event.target as HTMLInputElement).value) * 100); saveInvoice(inv)" type="number" step="0.01" class="w-full text-sm" /></td>
               <td class="border p-2 text-center">
