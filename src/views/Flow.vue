@@ -13,8 +13,10 @@ import {
 } from "../api/invoices";
 import { listPlanFiles, addPlanFile, deletePlanFile, type PlanFile } from "../api/activities";
 import { parseBudgetFromDocx, type BudgetRow } from "../api/docxBudget";
+import { isPreviewableImage } from "../api/ocr";
 import BudgetExtractDialog from "../components/BudgetExtractDialog.vue";
 import InvoiceOcrDialog from "../components/InvoiceOcrDialog.vue";
+import ImagePreviewDialog from "../components/ImagePreviewDialog.vue";
 
 const route = useRoute();
 const router = useRouter();
@@ -48,6 +50,19 @@ const genLog = ref("");
 // Step2 预算识别弹窗 / Step3 发票金额识别弹窗
 const budgetDialog = ref<{ rows: BudgetRow[]; fileName: string; warnings: string[]; existingCount: number } | null>(null);
 const ocrTarget = ref<Invoice | null>(null);
+// 软件内图片预览（不识别，只看）
+const previewPath = ref<string | null>(null);
+function openPreview(path: string) {
+  if (isPreviewableImage(path)) previewPath.value = path;
+  else openWithSystem(path);
+}
+async function openWithSystem(path: string) {
+  try {
+    await invoke("open_file", { path });
+  } catch (e: any) {
+    alert(`打开失败：${e?.message || e}`);
+  }
+}
 
 onMounted(load);
 
@@ -530,15 +545,6 @@ async function goTo(n: number) {
   step.value = n;
 }
 
-// 用系统默认程序打开已上传的策划书
-async function openPlanFile(path: string) {
-  try {
-    await invoke("open_file", { path });
-  } catch (e: any) {
-    alert(`打开失败：${e?.message || e}`);
-  }
-}
-
 async function pickPlanFiles() {
   const selected = await openDialog({
     multiple: true,
@@ -745,7 +751,7 @@ watch(healthItems, (items) => healthStore.set(items, activity.value?.name || "")
               <li v-for="f in planFiles" :key="f.id" class="flex items-center justify-between bg-gray-50 px-3 py-2 rounded">
                 <span class="text-sm truncate">{{ fileBaseName(f.filePath) }}</span>
                 <div class="flex items-center gap-3 shrink-0">
-                  <button @click="openPlanFile(f.filePath)" class="text-blue-600 text-sm hover:underline">打开</button>
+                  <button @click="openPreview(f.filePath)" class="text-blue-600 text-sm hover:underline">打开</button>
                   <button @click="removePlanFile(f.id)" class="text-red-500 text-sm">删除</button>
                 </div>
               </li>
@@ -825,7 +831,13 @@ watch(healthItems, (items) => healthStore.set(items, activity.value?.name || "")
           </tr></thead>
           <tbody>
             <tr v-for="inv in invoices" :key="inv.id">
-              <td class="border p-2 text-xs text-gray-500 max-w-[200px] truncate" :title="inv.filePath">{{ inv.filePath.split(/[\\/]/).pop() }}</td>
+              <td class="border p-2 text-xs max-w-[200px]">
+                <button
+                  @click="openPreview(inv.filePath)"
+                  class="block max-w-full truncate text-left text-blue-600 hover:underline"
+                  :title="`点击在软件内查看：${inv.filePath}`"
+                >{{ inv.filePath.split(/[\\/]/).pop() }}</button>
+              </td>
               <td class="border p-2"><input v-model="inv.itemName" @change="saveInvoice(inv)" class="w-full text-sm" placeholder="物品名" /></td>
               <td class="border p-2"><input :value="(inv.amountCent / 100).toFixed(2)" @change="inv.amountCent = Math.round(parseFloat(($event.target as HTMLInputElement).value) * 100); saveInvoice(inv)" type="number" step="0.01" class="w-full text-sm" /></td>
               <td class="border p-2 text-center">
@@ -855,7 +867,13 @@ watch(healthItems, (items) => healthStore.set(items, activity.value?.name || "")
           </tr></thead>
           <tbody>
             <tr v-for="v in vouchers" :key="v.id">
-              <td class="border p-2 text-xs text-gray-500 max-w-[200px] truncate" :title="v.filePath">{{ v.filePath.split(/[\\/]/).pop() }}</td>
+              <td class="border p-2 text-xs max-w-[200px]">
+                <button
+                  @click="openPreview(v.filePath)"
+                  class="block max-w-full truncate text-left text-blue-600 hover:underline"
+                  :title="`点击在软件内查看：${v.filePath}`"
+                >{{ v.filePath.split(/[\\/]/).pop() }}</button>
+              </td>
               <td class="border p-2"><input :value="(v.amountCent / 100).toFixed(2)" @change="v.amountCent = Math.round(parseFloat(($event.target as HTMLInputElement).value) * 100)" type="number" step="0.01" class="w-full text-sm" /></td>
               <td class="border p-2"><input v-model="v.cardLastFour" maxlength="4" class="w-full text-sm" /></td>
               <td class="border p-2"><input v-model="v.paidAt" type="datetime-local" class="w-full text-xs" /></td>
@@ -887,7 +905,10 @@ watch(healthItems, (items) => healthStore.set(items, activity.value?.name || "")
           <ul v-else class="space-y-1">
             <li v-for="(r, i) in receipts.filter(r => r.type === 'receipt')" :key="r.id" class="flex items-center justify-between bg-gray-50 px-3 py-2 rounded">
               <span class="text-sm">领取表{{ i + 1 }}.jpg — {{ r.file_path.split(/[\\/]/).pop() }}</span>
-              <button @click="removeReceipt(r.id)" class="text-red-500 text-sm">删除</button>
+              <div class="flex items-center gap-3 shrink-0">
+                <button @click="openPreview(r.file_path)" class="text-blue-600 text-sm">查看</button>
+                <button @click="removeReceipt(r.id)" class="text-red-500 text-sm">删除</button>
+              </div>
             </li>
           </ul>
         </div>
@@ -901,7 +922,10 @@ watch(healthItems, (items) => healthStore.set(items, activity.value?.name || "")
           <ul v-else class="space-y-1">
             <li v-for="r in receipts.filter(r => r.type === 'acceptance')" :key="r.id" class="flex items-center justify-between bg-gray-50 px-3 py-2 rounded">
               <span class="text-sm">✅ {{ acceptanceLabel(r) }}</span>
-              <button @click="removeReceipt(r.id)" class="text-red-500 text-sm">删除</button>
+              <div class="flex items-center gap-3 shrink-0">
+                <button @click="openPreview(r.file_path)" class="text-blue-600 text-sm">查看</button>
+                <button @click="removeReceipt(r.id)" class="text-red-500 text-sm">删除</button>
+              </div>
             </li>
           </ul>
           <label class="mt-3 flex items-center gap-2 border rounded p-3 bg-white cursor-pointer">
@@ -925,8 +949,11 @@ watch(healthItems, (items) => healthStore.set(items, activity.value?.name || "")
           </button>
           <ul v-if="nonCardFiles.length > 0" class="space-y-1">
             <li v-for="(f, i) in nonCardFiles" :key="i" class="flex items-center justify-between bg-gray-50 px-3 py-2 rounded">
-              <span class="text-sm">{{ f.split(/[\\/]/).pop() }}</span>
-              <button @click="removeNonCardFile(i)" class="text-red-500 text-sm">删除</button>
+              <span class="text-sm truncate">{{ f.split(/[\\/]/).pop() }}</span>
+              <div class="flex items-center gap-3 shrink-0">
+                <button @click="openPreview(f)" class="text-blue-600 text-sm">查看</button>
+                <button @click="removeNonCardFile(i)" class="text-red-500 text-sm">删除</button>
+              </div>
             </li>
           </ul>
         </div>
@@ -1086,6 +1113,11 @@ watch(healthItems, (items) => healthStore.set(items, activity.value?.name || "")
       :item-name="ocrTarget.itemName"
       @confirm="applyOcrAmount"
       @cancel="ocrTarget = null"
+    />
+    <ImagePreviewDialog
+      v-if="previewPath"
+      :file-path="previewPath"
+      @close="previewPath = null"
     />
   </div>
 </template>

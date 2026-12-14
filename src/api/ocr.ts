@@ -59,12 +59,23 @@ async function getWorker(onProgress?: (progress: number) => void): Promise<any> 
   return workerPromise;
 }
 
-/** 把本地图片文件读成 dataURL */
+/** 把本地图片文件读成 dataURL（供软件内预览/识别） */
 export async function readImageDataUrl(path: string): Promise<string> {
   const b64 = await invoke<string>("read_file_base64", { path });
   const ext = path.split(".").pop()?.toLowerCase() || "jpg";
-  const mime = ext === "png" ? "image/png" : "image/jpeg";
+  const mimes: Record<string, string> = {
+    png: "image/png",
+    webp: "image/webp",
+    gif: "image/gif",
+    bmp: "image/bmp",
+  };
+  const mime = mimes[ext] || "image/jpeg";
   return `data:${mime};base64,${b64}`;
+}
+
+/** 是否可在软件内直接预览的图片格式 */
+export function isPreviewableImage(path: string): boolean {
+  return /\.(jpe?g|png|webp|gif|bmp)$/i.test(path);
 }
 
 export function loadImage(src: string): Promise<HTMLImageElement> {
