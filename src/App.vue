@@ -28,7 +28,7 @@ function jump(step?: number) {
     <aside class="w-[220px] shrink-0 bg-slate-800 text-white flex flex-col">
       <div class="p-4 border-b border-slate-700">
         <div class="text-lg font-bold">社团财务助手</div>
-        <div class="text-xs text-slate-400 mt-1">v1.1.2</div>
+        <div class="text-xs text-slate-400 mt-1">v1.1.3</div>
       </div>
       <nav class="flex-1 p-2 space-y-1">
         <RouterLink
