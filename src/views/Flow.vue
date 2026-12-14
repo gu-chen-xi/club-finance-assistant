@@ -241,6 +241,12 @@ async function pickOutputDir() {
   if (selected) outputDir.value = selected as string;
 }
 
+// 凭证文件名用的时间标记：2026-12-14T18:30 → _1214-1830（未填则空）
+function voucherTimeTag(paidAt: string): string {
+  const m = String(paidAt || "").match(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})/);
+  return m ? `_${m[2]}${m[3]}-${m[4]}${m[5]}` : "";
+}
+
 // Step7: 生成电子包
 async function generatePackage() {
   if (!outputDir.value) { alert("请先选择输出目录"); return; }
@@ -276,11 +282,22 @@ async function generatePackage() {
   const refundV = vouchers.value.filter(v => v.isRefund);
   const vchTotal = (expenseV.reduce((s,v)=>s+v.amountCent,0)/100).toFixed(2);
   const vchDir = `${topDir}/${expenseV.length}张消费凭证${vchTotal}元`;
-  expenseV.forEach((v, i) => {
-    tasks.push([v.filePath, `${vchDir}/消费凭证${(v.amountCent/100).toFixed(2)}.jpg`]);
+  // 同金额凭证靠可选付款时间区分；仍重名时追加 _2、_3 兜底，避免互相覆盖
+  const usedVoucherNames = new Set<string>();
+  const voucherFileName = (prefix: string, v: any) => {
+    const ext = (String(v.filePath).split(".").pop() || "jpg").toLowerCase();
+    const base = `${prefix}${(v.amountCent/100).toFixed(2)}元${voucherTimeTag(v.paidAt)}`;
+    let name = `${base}.${ext}`;
+    let n = 2;
+    while (usedVoucherNames.has(name)) name = `${base}_${n++}.${ext}`;
+    usedVoucherNames.add(name);
+    return name;
+  };
+  expenseV.forEach((v) => {
+    tasks.push([v.filePath, `${vchDir}/${voucherFileName("消费凭证", v)}`]);
   });
   refundV.forEach((v) => {
-    tasks.push([v.filePath, `${vchDir}/退款${(v.amountCent/100).toFixed(2)}.jpg`]);
+    tasks.push([v.filePath, `${vchDir}/${voucherFileName("退款", v)}`]);
   });
 
   // 领取表/验收单目录
@@ -400,10 +417,10 @@ async function archiveActivity() {
     const expenseV = vouchers.value.filter((v) => !v.isRefund);
     const refundV = vouchers.value.filter((v) => v.isRefund);
     expenseV.forEach((v, i) => {
-      tasks.push([v.filePath, `${dir}/凭证/消费凭证${i + 1}_${(v.amountCent / 100).toFixed(2)}元.${extOf(v.filePath)}`]);
+      tasks.push([v.filePath, `${dir}/凭证/消费凭证${i + 1}_${(v.amountCent / 100).toFixed(2)}元${voucherTimeTag(v.paidAt)}.${extOf(v.filePath)}`]);
     });
     refundV.forEach((v, i) => {
-      tasks.push([v.filePath, `${dir}/凭证/退款${i + 1}_${(v.amountCent / 100).toFixed(2)}元.${extOf(v.filePath)}`]);
+      tasks.push([v.filePath, `${dir}/凭证/退款${i + 1}_${(v.amountCent / 100).toFixed(2)}元${voucherTimeTag(v.paidAt)}.${extOf(v.filePath)}`]);
     });
 
     // Step5 领取表 / 验收单
@@ -467,11 +484,11 @@ async function saveStep() {
     }
   }
   if (step.value === 4) {
-    // 保存凭证的编辑（金额/尾号/退款）
+    // 保存凭证的编辑（金额/尾号/退款/可选付款时间）
     for (const v of vouchers.value) {
       await db.execute(
-        "UPDATE vouchers SET amount_cent = ?, card_last_four = ?, is_refund = ? WHERE id = ?",
-        [v.amountCent, v.cardLastFour, v.isRefund ? 1 : 0, v.id]
+        "UPDATE vouchers SET amount_cent = ?, card_last_four = ?, is_refund = ?, paid_at = ? WHERE id = ?",
+        [v.amountCent, v.cardLastFour, v.isRefund ? 1 : 0, v.paidAt || "", v.id]
       );
     }
   }
@@ -825,7 +842,7 @@ watch(healthItems, (items) => healthStore.set(items, activity.value?.name || "")
       <!-- Step 4: 凭证 -->
       <div v-else-if="step === 4">
         <h2 class="text-lg font-bold mb-3">Step 4：消费凭证</h2>
-        <p class="text-sm text-gray-500 mb-3">每张凭证需填金额和公务卡后四位；退款请勾选"退款"。</p>
+        <p class="text-sm text-gray-500 mb-3">每张凭证需填金额和公务卡后四位；退款请勾选"退款"。付款时间可选，只在金额相同的凭证需要区分时填，会带进生成的文件名。</p>
         <button @click="pickVouchers" class="mb-3 w-full border-2 border-dashed rounded px-3 py-4 text-gray-400 hover:border-blue-400 hover:text-blue-500">
           + 点击选择凭证截图（可多选）
         </button>
@@ -833,13 +850,15 @@ watch(healthItems, (items) => healthStore.set(items, activity.value?.name || "")
         <table v-else class="w-full border">
           <thead><tr class="bg-gray-100">
             <th class="border p-2 text-left">文件</th><th class="border p-2 w-28">金额(元)</th>
-            <th class="border p-2 w-28">尾号</th><th class="border p-2 w-20">退款</th><th class="border p-2 w-10"></th>
+            <th class="border p-2 w-28">尾号</th><th class="border p-2 w-44">付款时间（可选）</th>
+            <th class="border p-2 w-20">退款</th><th class="border p-2 w-10"></th>
           </tr></thead>
           <tbody>
             <tr v-for="v in vouchers" :key="v.id">
               <td class="border p-2 text-xs text-gray-500 max-w-[200px] truncate" :title="v.filePath">{{ v.filePath.split(/[\\/]/).pop() }}</td>
               <td class="border p-2"><input :value="(v.amountCent / 100).toFixed(2)" @change="v.amountCent = Math.round(parseFloat(($event.target as HTMLInputElement).value) * 100)" type="number" step="0.01" class="w-full text-sm" /></td>
               <td class="border p-2"><input v-model="v.cardLastFour" maxlength="4" class="w-full text-sm" /></td>
+              <td class="border p-2"><input v-model="v.paidAt" type="datetime-local" class="w-full text-xs" /></td>
               <td class="border p-2 text-center"><input type="checkbox" v-model="v.isRefund" /></td>
               <td class="border p-2 text-center"><button @click="removeVoucher(v.id)" class="text-red-500">×</button></td>
             </tr>

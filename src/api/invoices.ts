@@ -55,6 +55,8 @@ export interface Voucher {
   filePath: string;
   cardLastFour: string;
   isRefund: boolean;
+  /** 可选付款时间节点（yyyy-MM-ddTHH:mm），仅用于区分同金额凭证命名 */
+  paidAt: string;
 }
 
 export async function listVouchers(activityId: string): Promise<Voucher[]> {
@@ -67,6 +69,7 @@ export async function listVouchers(activityId: string): Promise<Voucher[]> {
     filePath: r.file_path,
     cardLastFour: r.card_last_four,
     isRefund: !!r.is_refund,
+    paidAt: r.paid_at || "",
   }));
 }
 

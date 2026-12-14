@@ -58,4 +58,10 @@ async function ensureSchema(d: Database): Promise<void> {
   if (!(cols as any[]).some((c) => c.name === "archive_path")) {
     await d.execute("ALTER TABLE activities ADD COLUMN archive_path TEXT DEFAULT ''");
   }
+
+  // 凭证可选付款时间节点：仅用于区分同金额凭证的文件命名，非必填
+  const vcols = await d.select("PRAGMA table_info(vouchers)");
+  if (!(vcols as any[]).some((c) => c.name === "paid_at")) {
+    await d.execute("ALTER TABLE vouchers ADD COLUMN paid_at TEXT NOT NULL DEFAULT ''");
+  }
 }

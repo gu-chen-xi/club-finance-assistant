@@ -73,8 +73,8 @@
 | 类型 | 命名规则 | 示例 |
 |---|---|---|
 | 发票 | `<物品名称>+<金额>.jpg` 或 `.pdf` | `矿泉水+38.67.jpg` |
-| 凭证（支出） | `消费凭证<金额>.jpg` | `消费凭证12.50.jpg` |
-| 凭证（退款） | `退款<金额>.jpg` | `退款5.00.jpg` |
+| 凭证（支出） | `消费凭证<金额>元[_<付款时间>].jpg` | `消费凭证12.50元.jpg`、`消费凭证12.50元_1214-1830.jpg` |
+| 凭证（退款） | `退款<金额>元[_<付款时间>].jpg` | `退款5.00元.jpg` |
 | 领取表 | `领取表<序号>.jpg` | `领取表1.jpg`、`领取表2.jpg` |
 | 验收单（纸质） | `纸质验收单<序号>.jpg` | `纸质验收单1.jpg` |
 | 验收单（电子 docx） | `电子验收单<序号>.docx` | `电子验收单1.docx`、`电子验收单2.docx` |
@@ -144,7 +144,10 @@
 `id, activity_id(FK), item_name, amount_cent, file_path, file_ext, head_checked(0/1)`
 
 ### 6.5 vouchers
-`id, activity_id(FK), amount_cent, file_path, card_last_four, is_refund(0/1)`
+`id, activity_id(FK), amount_cent, file_path, card_last_four, is_refund(0/1), paid_at`
+
+> `paid_at`：可选付款时间节点（`yyyy-MM-ddTHH:mm`，空串表示未填）。非必填，仅用于区分"金额相同但付款时间/对应物品不同"的凭证，生成电子包与归档时拼进文件名（`_MMdd-HHmm`）；同名仍冲突时追加 `_2`、`_3`。
+> 该列由前端 `ensureSchema` 幂等补齐，不新增 migration。
 
 ### 6.6 receipts
 `id, activity_id(FK), type('receipt'/'acceptance'), file_path, total_price_cent, quantity, unit_price_cent, handler_signed(0/1), acceptor_signed(0/1), leader_signed(0/1), confirmed(0/1)`
