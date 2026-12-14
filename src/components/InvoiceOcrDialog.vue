@@ -1,8 +1,6 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from "vue";
-import {
-  INVOICE_ROI, readImageDataUrl, recognizeInvoiceDataUrl,
-} from "../api/ocr";
+import { INVOICE_ROI, recognizeInvoiceFromPath } from "../api/ocr";
 
 const props = defineProps<{
   filePath: string;
@@ -17,7 +15,7 @@ const emit = defineEmits<{
 const nameInput = ref("");
 
 const fileName = computed(() => props.filePath.split(/[\\/]/).pop() || props.filePath);
-const imgUrl = ref("");
+const pageUrl = ref("");
 const cropUrl = ref("");
 const status = ref<"running" | "ok" | "fail">("running");
 const progress = ref(0);
@@ -25,12 +23,13 @@ const text = ref("");
 const confidence = ref(0);
 const amountInput = ref("");
 const error = ref("");
+const roi = ref<{ x: number; y: number; width: number; height: number }>(INVOICE_ROI);
 
 const roiStyle = computed(() => ({
-  left: `${INVOICE_ROI.x * 100}%`,
-  top: `${INVOICE_ROI.y * 100}%`,
-  width: `${INVOICE_ROI.width * 100}%`,
-  height: `${INVOICE_ROI.height * 100}%`,
+  left: `${roi.value.x * 100}%`,
+  top: `${roi.value.y * 100}%`,
+  width: `${roi.value.width * 100}%`,
+  height: `${roi.value.height * 100}%`,
 }));
 
 const amountValue = computed(() => {
@@ -46,9 +45,10 @@ async function run() {
   progress.value = 0;
   cropUrl.value = "";
   try {
-    if (!imgUrl.value) imgUrl.value = await readImageDataUrl(props.filePath);
-    const res = await recognizeInvoiceDataUrl(imgUrl.value, (p) => { progress.value = p; });
-    cropUrl.value = res.dataUrl;
+    const res = await recognizeInvoiceFromPath(props.filePath, (p) => { progress.value = p; });
+    pageUrl.value = res.pageUrl;
+    roi.value = res.roi;
+    cropUrl.value = res.cropUrl;
     text.value = res.text;
     confidence.value = res.confidence;
     if (res.amount !== null) amountInput.value = res.amount.toFixed(2);
@@ -73,10 +73,12 @@ async function run() {
         <div class="grid grid-cols-1 md:grid-cols-3 gap-5">
           <!-- 原图 + ROI -->
           <div class="md:col-span-2">
-            <div class="text-xs text-gray-500 mb-1">原图（红框为识别区域：价税合计·小写）</div>
+            <div class="text-xs text-gray-500 mb-1">
+              {{ filePath.toLowerCase().endsWith(".pdf") ? "PDF 首页渲染图" : "原图" }}（红框为识别区域：价税合计·小写）
+            </div>
             <div class="relative inline-block border rounded overflow-hidden bg-gray-50 max-w-full">
-              <img v-if="imgUrl" :src="imgUrl" class="block max-w-full" />
-              <div v-else class="w-96 h-64 flex items-center justify-center text-gray-400 text-sm">图片加载中...</div>
+              <img v-if="pageUrl" :src="pageUrl" class="block max-w-full" />
+              <div v-else class="w-96 h-64 flex items-center justify-center text-gray-400 text-sm">页面加载中...</div>
               <div class="absolute border-2 border-red-500 pointer-events-none" :style="roiStyle"></div>
             </div>
           </div>

@@ -164,10 +164,10 @@ async function pickInvoices() {
   }
   invoices.value = await listInvoices(activityId);
 }
-// 发票金额识别：只处理图片，成功与否都需人工确认后才填回
+// 发票金额识别：jpg/png/pdf 都可，成功与否都需人工确认后才填回
 function openOcr(inv: Invoice) {
-  if (!/\.(jpe?g|png)$/i.test(inv.filePath)) {
-    alert("PDF 发票暂不支持自动识别，请手动填写金额。");
+  if (!/\.(jpe?g|png|pdf)$/i.test(inv.filePath)) {
+    alert("该格式暂不支持识别，请手动填写金额。");
     return;
   }
   ocrTarget.value = inv;

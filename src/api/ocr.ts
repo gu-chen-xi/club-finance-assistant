@@ -1,11 +1,12 @@
 import { invoke } from "@tauri-apps/api/core";
 
 // 本地 OCR：tesseract.js + 本地 eng 数据（public/ocr，由 scripts/copy-ocr-assets.mjs 复制）。
-// 只识别发票「价税合计（小写）」区域的数字。
+// 只识别发票「价税合计（小写）」区域的数字；PDF 先用 pdf.js 渲染首页，再走同一套裁剪识别。
 
-// 只框「￥金额」本身（不含左侧"（小写）"），落在 826x551 电子发票的固定版式上。
-// 实测该区域 6 倍放大 + 灰度即可稳定识别 3.64 / 23.17。
+// 图片发票（826x551 电子发票）的「￥金额」相对位置
 export const INVOICE_ROI = { x: 0.735, y: 0.692, width: 0.12, height: 0.04 };
+// PDF 发票整页渲染后的「￥金额」相对位置（页面按宽度渲染到约 1800px）
+export const PDF_INVOICE_ROI = { x: 0.735, y: 0.692, width: 0.12, height: 0.04 };
 
 declare global {
   interface Window {
@@ -78,6 +79,13 @@ export function isPreviewableImage(path: string): boolean {
   return /\.(jpe?g|png|webp|gif|bmp)$/i.test(path);
 }
 
+function base64ToBytes(b64: string): Uint8Array {
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
 export function loadImage(src: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const img = new Image();
@@ -92,14 +100,71 @@ export interface CropResult {
   dataUrl: string;
 }
 
+export interface InvoicePage {
+  isPdf: boolean;
+  /** 整页画布（图片发票=原尺寸；PDF=渲染后的首页） */
+  canvas: HTMLCanvasElement;
+  /** 供弹窗左侧显示的整页图 */
+  pageUrl: string;
+}
+
+let pdfLibPromise: Promise<any> | null = null;
+
+/** pdf.js 体积较大，只有遇到 PDF 发票时才按需加载 */
+function loadPdfLib(): Promise<any> {
+  if (!pdfLibPromise) {
+    pdfLibPromise = (async () => {
+      const lib: any = await import("pdfjs-dist");
+      const worker: any = await import("pdfjs-dist/build/pdf.worker.min.mjs?url");
+      lib.GlobalWorkerOptions.workerSrc = worker.default;
+      return lib;
+    })();
+    pdfLibPromise.catch(() => { pdfLibPromise = null; });
+  }
+  return pdfLibPromise;
+}
+
+/** 载入发票整页：jpg/png 直接读原图，pdf 用 pdf.js 渲染首页 */
+export async function loadInvoicePage(path: string): Promise<InvoicePage> {
+  if (/\.pdf$/i.test(path)) {
+    const pdfjsLib = await loadPdfLib();
+    const b64 = await invoke<string>("read_file_base64", { path });
+    const doc = await pdfjsLib.getDocument({ data: base64ToBytes(b64), isEvalSupported: false }).promise;
+    const page = await doc.getPage(1);
+    const base = page.getViewport({ scale: 1 });
+    const scale = Math.min(3, Math.max(1, 1800 / base.width));
+    const viewport = page.getViewport({ scale });
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(viewport.width);
+    canvas.height = Math.round(viewport.height);
+    const ctx = canvas.getContext("2d")!;
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    await page.render({ canvasContext: ctx, viewport } as any).promise;
+    return { isPdf: true, canvas, pageUrl: canvas.toDataURL("image/png") };
+  }
+
+  const url = await readImageDataUrl(path);
+  const img = await loadImage(url);
+  const canvas = document.createElement("canvas");
+  canvas.width = img.naturalWidth;
+  canvas.height = img.naturalHeight;
+  canvas.getContext("2d")!.drawImage(img, 0, 0);
+  return { isPdf: false, canvas, pageUrl: url };
+}
+
 /**
- * 按相对坐标裁剪，放大 + 灰度（不做二值化，实测二值化会丢小数点）。
+ * 按相对坐标从整页画布裁剪，放大 + 灰度（不做二值化，实测二值化会丢小数点）。
  */
-export function cropForOcr(img: HTMLImageElement, scale = 6): CropResult {
-  const sx = Math.round(img.naturalWidth * INVOICE_ROI.x);
-  const sy = Math.round(img.naturalHeight * INVOICE_ROI.y);
-  const sw = Math.round(img.naturalWidth * INVOICE_ROI.width);
-  const sh = Math.round(img.naturalHeight * INVOICE_ROI.height);
+export function cropPageForOcr(
+  page: HTMLCanvasElement,
+  roi: { x: number; y: number; width: number; height: number },
+  scale = 6,
+): CropResult {
+  const sx = Math.round(page.width * roi.x);
+  const sy = Math.round(page.height * roi.y);
+  const sw = Math.round(page.width * roi.width);
+  const sh = Math.round(page.height * roi.height);
 
   const canvas = document.createElement("canvas");
   canvas.width = sw * scale;
@@ -107,7 +172,7 @@ export function cropForOcr(img: HTMLImageElement, scale = 6): CropResult {
   const ctx = canvas.getContext("2d")!;
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = "high";
-  ctx.drawImage(img, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
+  ctx.drawImage(page, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
 
   const data = ctx.getImageData(0, 0, canvas.width, canvas.height);
   const px = data.data;
@@ -140,15 +205,22 @@ export interface OcrResult {
   amount: number | null;
   text: string;
   confidence: number;
-  dataUrl: string;
+  /** 裁剪区域（放大灰度后） */
+  cropUrl: string;
+  /** 整页图（图片原图 / PDF 渲染页） */
+  pageUrl: string;
+  isPdf: boolean;
+  roi: { x: number; y: number; width: number; height: number };
 }
 
-export async function recognizeInvoiceDataUrl(
-  url: string,
+/** 识别一张发票（jpg/png/pdf）的价税合计金额 */
+export async function recognizeInvoiceFromPath(
+  path: string,
   onProgress?: (p: number) => void,
 ): Promise<OcrResult> {
-  const img = await loadImage(url);
-  const { canvas, dataUrl } = cropForOcr(img);
+  const page = await loadInvoicePage(path);
+  const roi = page.isPdf ? PDF_INVOICE_ROI : INVOICE_ROI;
+  const { canvas, dataUrl } = cropPageForOcr(page.canvas, roi);
 
   const worker = await getWorker(onProgress);
   const { data } = await worker.recognize(canvas);
@@ -163,6 +235,9 @@ export async function recognizeInvoiceDataUrl(
     amount,
     text,
     confidence,
-    dataUrl,
+    cropUrl: dataUrl,
+    pageUrl: page.pageUrl,
+    isPdf: page.isPdf,
+    roi,
   };
 }
