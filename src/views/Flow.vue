@@ -17,6 +17,7 @@ import { isPreviewableImage } from "../api/ocr";
 import BudgetExtractDialog from "../components/BudgetExtractDialog.vue";
 import InvoiceOcrDialog from "../components/InvoiceOcrDialog.vue";
 import ImagePreviewDialog from "../components/ImagePreviewDialog.vue";
+import VoucherPreviewDialog from "../components/VoucherPreviewDialog.vue";
 
 const route = useRoute();
 const router = useRouter();
@@ -52,9 +53,26 @@ const budgetDialog = ref<{ rows: BudgetRow[]; fileName: string; warnings: string
 const ocrTarget = ref<Invoice | null>(null);
 // 软件内图片预览（不识别，只看）
 const previewPath = ref<string | null>(null);
+// Step4 凭证查看：左图右表单，可直接改金额/付款时间/退款
+const voucherPreview = ref<Voucher | null>(null);
 function openPreview(path: string) {
   if (isPreviewableImage(path)) previewPath.value = path;
   else openWithSystem(path);
+}
+async function saveVoucherEdit(v: Voucher, amountYuan: number, paidAt: string, isRefund: boolean) {
+  v.amountCent = Math.round(amountYuan * 100);
+  v.paidAt = paidAt;
+  v.isRefund = isRefund;
+  const db = await getDb();
+  await db.execute(
+    "UPDATE vouchers SET amount_cent = ?, paid_at = ?, is_refund = ? WHERE id = ?",
+    [v.amountCent, v.paidAt || "", v.isRefund ? 1 : 0, v.id]
+  );
+  voucherPreview.value = null;
+}
+async function applyVoucherEdit(amountYuan: number, paidAt: string, isRefund: boolean) {
+  if (!voucherPreview.value) return;
+  await saveVoucherEdit(voucherPreview.value, amountYuan, paidAt, isRefund);
 }
 async function openWithSystem(path: string) {
   try {
@@ -863,9 +881,9 @@ watch(healthItems, (items) => healthStore.set(items, activity.value?.name || "")
             <tr v-for="v in vouchers" :key="v.id">
               <td class="border p-2 text-xs max-w-[200px]">
                 <button
-                  @click="openPreview(v.filePath)"
+                  @click="voucherPreview = v"
                   class="block max-w-full truncate text-left text-blue-600 hover:underline"
-                  :title="`点击在软件内查看：${v.filePath}`"
+                  :title="`点击查看原图并编辑：${v.filePath}`"
                 >{{ v.filePath.split(/[\\/]/).pop() }}</button>
               </td>
               <td class="border p-2"><input :value="(v.amountCent / 100).toFixed(2)" @change="v.amountCent = Math.round(parseFloat(($event.target as HTMLInputElement).value) * 100)" type="number" step="0.01" class="w-full text-sm" /></td>
@@ -1112,6 +1130,15 @@ watch(healthItems, (items) => healthStore.set(items, activity.value?.name || "")
       v-if="previewPath"
       :file-path="previewPath"
       @close="previewPath = null"
+    />
+    <VoucherPreviewDialog
+      v-if="voucherPreview"
+      :file-path="voucherPreview.filePath"
+      :amount-cent="voucherPreview.amountCent"
+      :paid-at="voucherPreview.paidAt"
+      :is-refund="voucherPreview.isRefund"
+      @save="applyVoucherEdit"
+      @cancel="voucherPreview = null"
     />
   </div>
 </template>
