@@ -8,7 +8,7 @@
 >
 > 本项目为**真实投入使用**的软件（非课程 demo）：由高校学生为所在社团财务部开发，用于日常活动报账，已迭代多个版本，文档驱动、git 分批提交。
 >
-> ⬇️ **下载**：[GitHub Releases](https://github.com/gu-chen-xi/club-finance-assistant/releases/tag/v0.1.0)（绿色版 exe / MSI 安装包）
+> ⬇️ **下载**：[GitHub Releases](https://github.com/gu-chen-xi/club-finance-assistant/releases/latest)（绿色版 exe / MSI 安装包）
 
 ## ✨ 功能特性
 
