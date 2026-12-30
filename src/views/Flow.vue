@@ -88,6 +88,8 @@ async function load() {
   const db = await getDb();
   const rows = await db.select("SELECT * FROM activities WHERE id = ?", [activityId]);
   if (rows.length === 0) { router.push("/activities"); return; }
+  // 已归档活动归总账：只读详情，不再走流水线/体检
+  if (rows[0].archived) { router.replace(`/ledger/${activityId}`); return; }
   activity.value = rows[0];
   step.value = activity.value.current_step;
   const items = await db.select("SELECT * FROM purchase_items WHERE activity_id = ? ORDER BY rowid", [activityId]);

@@ -64,7 +64,7 @@ async function deleteActivity(a: any) {
         </tr>
       </thead>
       <tbody>
-        <tr v-for="a in activities" :key="a.id" @click="router.push(`/activities/${a.id}`)" class="hover:bg-gray-50 cursor-pointer">
+        <tr v-for="a in activities" :key="a.id" @click="router.push(`/ledger/${a.id}`)" class="hover:bg-gray-50 cursor-pointer">
           <td class="border p-2 text-sm">{{ a.date }}</td>
           <td class="border p-2">{{ a.name }}</td>
           <td class="border p-2 text-right text-sm">-¥{{ ((a.actual_cost || 0) / 100).toFixed(2) }}</td>

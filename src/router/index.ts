@@ -7,6 +7,7 @@ const routes = [
   { path: "/activities", name: "activities", component: () => import("../views/Activities.vue"), meta: { title: "活动报账" } },
   { path: "/activities/:id", name: "activity-flow", component: () => import("../views/Flow.vue"), meta: { title: "活动流水线" } },
   { path: "/ledger", name: "ledger", component: () => import("../views/Ledger.vue"), meta: { title: "总账" } },
+  { path: "/ledger/:id", name: "ledger-detail", component: () => import("../views/LedgerDetail.vue"), meta: { title: "归档详情" } },
   { path: "/tracking", name: "tracking", component: () => import("../views/Tracking.vue"), meta: { title: "报销跟踪" } },
   { path: "/templates", name: "templates", component: () => import("../views/Templates.vue"), meta: { title: "模板库" } },
   { path: "/settings", name: "settings", component: () => import("../views/Settings.vue"), meta: { title: "设置" } },
